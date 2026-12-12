@@ -1,0 +1,29 @@
+[Unit]
+Description=USB Port Bridge Linux importer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/usb-port-bridge
+ExecStartPre=/sbin/modprobe vhci-hcd
+ExecStart=/usr/bin/python3 /opt/usb-port-bridge/linux_server.py --config /etc/usb-port-bridge/server.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+StateDirectory=usb-port-bridge
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=full
+PrivateTmp=true
+ProtectKernelTunables=false
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# vhci-hcd needs writes in /sys and usbip records in /run/vhci_hcd.
+# Do not enable PrivateDevices/ProtectKernelTunables here without testing USB/IP access.
+
+[Install]
+WantedBy=multi-user.target

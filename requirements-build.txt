@@ -1,0 +1,5 @@
+# Reproducible fallback used on the delivery machine (Python 3.11.3 x64).
+pyinstaller==5.11.0
+pyinstaller-hooks-contrib==2023.3
+setuptools==65.5.0
+# Runtime and Linux service use only the Python standard library.
