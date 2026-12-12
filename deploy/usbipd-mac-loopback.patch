@@ -1,0 +1,81 @@
+diff --git a/Sources/USBIPDCore/BoundDeviceStore.swift b/Sources/USBIPDCore/BoundDeviceStore.swift
+index 59b5657..b75ee5f 100644
+--- a/Sources/USBIPDCore/BoundDeviceStore.swift
++++ b/Sources/USBIPDCore/BoundDeviceStore.swift
+@@ -53,8 +53,7 @@ public final class BoundDeviceStore {
+ 
+     /// `~/.usbipd/bound-devices.json`, beside the configuration but separate from it.
+     public static func defaultPath() -> String {
+-        let directory = FileManager.default.homeDirectoryForCurrentUser
+-            .appendingPathComponent(ServerConfig.defaultConfigDirName)
++        let directory = URL(fileURLWithPath: ServerConfig.configDirectoryPath())
+         return directory.appendingPathComponent("bound-devices.json").path
+     }
+ 
+diff --git a/Sources/USBIPDCore/ControlSocket.swift b/Sources/USBIPDCore/ControlSocket.swift
+index 46ace1d..acc5c0e 100644
+--- a/Sources/USBIPDCore/ControlSocket.swift
++++ b/Sources/USBIPDCore/ControlSocket.swift
+@@ -72,8 +72,7 @@ public final class ControlSocketServer {
+ 
+     /// `~/.usbipd/control.sock`, beside the state it manipulates.
+     public static func defaultPath() -> String {
+-        let directory = FileManager.default.homeDirectoryForCurrentUser
+-            .appendingPathComponent(ServerConfig.defaultConfigDirName)
++        let directory = URL(fileURLWithPath: ServerConfig.configDirectoryPath())
+         return directory.appendingPathComponent("control.sock").path
+     }
+ 
+diff --git a/Sources/USBIPDCore/Network/TCPServer.swift b/Sources/USBIPDCore/Network/TCPServer.swift
+index 403f224..7d96a73 100644
+--- a/Sources/USBIPDCore/Network/TCPServer.swift
++++ b/Sources/USBIPDCore/Network/TCPServer.swift
+@@ -83,10 +83,11 @@ public class TCPServer: NetworkService {
+         }
+         
+         let parameters = NWParameters.tcp
+-        parameters.allowLocalEndpointReuse = true
++        // USB Port Bridge reaches this helper over its outbound tunnel.
++        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: portNW)
+         
+         do {
+-            listener = try NWListener(using: parameters, on: portNW)
++            listener = try NWListener(using: parameters)
+             logger.debug("Created NWListener successfully")
+         } catch {
+             logger.error("Failed to create NWListener", context: ["error": error.localizedDescription])
+diff --git a/Sources/USBIPDCore/ServerConfig.swift b/Sources/USBIPDCore/ServerConfig.swift
+index afbee5e..098461e 100644
+--- a/Sources/USBIPDCore/ServerConfig.swift
++++ b/Sources/USBIPDCore/ServerConfig.swift
+@@ -60,7 +60,7 @@ public class ServerConfig: Codable {
+     public static let defaultConfigFileName = "usbipd-config.json"
+     
+     /// Default USB/IP port
+-    public static let defaultPort = 3240
++    public static let defaultPort = 3241
+     
+     /// Default log level
+     public static let defaultLogLevel = LogLevel.info
+@@ -206,15 +206,17 @@ public class ServerConfig: Codable {
+     /// Get default configuration file path
+     /// - Returns: Default path for configuration file
+     public static func defaultConfigPath() -> String {
+-        let homeDir = FileManager.default.homeDirectoryForCurrentUser
+-        return homeDir.appendingPathComponent(defaultConfigDirName).appendingPathComponent(defaultConfigFileName).path
++        return URL(fileURLWithPath: configDirectoryPath()).appendingPathComponent(defaultConfigFileName).path
+     }
+     
+     /// Get configuration directory path
+     /// - Returns: Path to configuration directory
+     public static func configDirectoryPath() -> String {
+-        let homeDir = FileManager.default.homeDirectoryForCurrentUser
+-        return homeDir.appendingPathComponent(defaultConfigDirName).path
++        guard let path = ProcessInfo.processInfo.environment["USBIPD_BRIDGE_STATE_DIR"],
++              path.hasPrefix("/") else {
++            fatalError("Launch this helper through USB Port Bridge")
++        }
++        return path
+     }
+     
+     /// Check if a log message should be logged based on current log level

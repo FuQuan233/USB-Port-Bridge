@@ -1,3 +1,4 @@
 * text=auto eol=lf
 # Preserve upstream notices as distributed.
 /licenses/* -text whitespace=-blank-at-eol,-blank-at-eof
+*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

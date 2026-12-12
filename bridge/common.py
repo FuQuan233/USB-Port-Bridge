@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ID = re.compile(r'^[a-zA-Z0-9_-]{1,80}$')
-BUS = re.compile(r'^[1-9][0-9]{0,4}-[1-9][0-9]{0,4}$')
+BUS = re.compile(r'^(?:0|[1-9][0-9]{0,4})-[1-9][0-9]{0,4}(?:\.[1-9][0-9]{0,4}){0,3}$')
 
 def identifier(value):
     if not isinstance(value, str) or not ID.fullmatch(value):
@@ -15,7 +15,7 @@ def identifier(value):
 
 def busid(value):
     if not isinstance(value, str) or not BUS.fullmatch(value):
-        raise ValueError('Invalid Windows USB bus ID')
+        raise ValueError('Invalid USB/IP bus ID')
     return value
 
 def address(value):

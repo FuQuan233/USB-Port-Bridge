@@ -1,4 +1,4 @@
-"""Single-worker Windows controller. UI submits commands; only the worker mutates config."""
+"""Single-worker client controller. The UI submits commands to the worker."""
 import copy
 import queue
 import threading
@@ -7,14 +7,14 @@ import uuid
 from . import __version__
 from .common import address, atomic_json, load_json
 
-def new_config():
-    return {'version': 1, 'client_id': 'win_' + uuid.uuid4().hex[:16], 'revision': 0,
+def new_config(client_prefix='win'):
+    return {'version': 1, 'client_id': client_prefix + '_' + uuid.uuid4().hex[:16], 'revision': 0,
             'servers': {}, 'rules': {}, 'owned': {}}
 
 class Controller:
-    def __init__(self, path, adapter_factory, transport=None):
+    def __init__(self, path, adapter_factory, transport=None, client_prefix='win'):
         self.path = path
-        self.cfg = load_json(path, None) or new_config()
+        self.cfg = load_json(path, None) or new_config(client_prefix)
         if self.cfg.get('version') != 1:
             raise RuntimeError('不支持的配置版本')
         for server in self.cfg.get('servers', {}).values():

@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -46,9 +47,9 @@ class ServerDialog(tk.Toplevel):
         self.bind('<Escape>', lambda _: self.destroy())
 
 class App(tk.Tk):
-    def __init__(self, controller, demo=False):
+    def __init__(self, controller, demo=False, mac=False):
         super().__init__()
-        self.controller, self.demo = controller, demo
+        self.controller, self.demo, self.mac = controller, demo, mac
         self.title(f'USB Port Bridge {__version__}' + (' — 模拟演示' if demo else ''))
         self.geometry('1220x790')
         self.minsize(1020, 680)
@@ -86,9 +87,13 @@ class App(tk.Tk):
         self.device_scroll.pack(fill='x'); self.devices.configure(xscrollcommand=self.device_scroll.set)
         device_bar = ttk.Frame(left)
         device_bar.pack(fill='x', pady=(8, 0))
-        self.force_button = ttk.Button(device_bar, text='强制绑定', command=self.force_selected)
-        self.force_button.pack(side='left')
-        ttk.Label(device_bar, text='映射插口持续强制绑定 · 断开保留 · 设备通知唤醒重连', foreground='#64748b').pack(side='left', padx=10)
+        if mac:
+            ttk.Label(device_bar, text='按 macOS USB 端口路径映射 · 支持设备取决于可用的 USB 接口',
+                      foreground='#64748b').pack(side='left')
+        else:
+            self.force_button = ttk.Button(device_bar, text='强制绑定', command=self.force_selected)
+            self.force_button.pack(side='left')
+            ttk.Label(device_bar, text='映射插口持续强制绑定 · 断开保留 · 设备通知唤醒重连', foreground='#64748b').pack(side='left', padx=10)
         ttk.Label(left, text='持续映射规则（空插口也会保留）', font=('Microsoft YaHei UI', 12, 'bold')).pack(anchor='w', pady=(18, 8))
         self.rules = ttk.Treeview(left, columns=('port', 'server', 'state'), show='headings', height=5, selectmode='browse')
         for key, label, width in [('port', '插口', 120), ('server', '目标服务器', 155), ('state', '当前状态', 320)]:
@@ -112,15 +117,15 @@ class App(tk.Tk):
         self.cards.bind('<Configure>', lambda _: self.card_canvas.configure(scrollregion=self.card_canvas.bbox('all')))
         self.card_canvas.bind('<Configure>', lambda e: self.card_canvas.itemconfigure(self.card_window, width=e.width))
         self.card_widgets, self.card_labels = {}, {}
-        self.hint = tk.StringVar(value='正在检查 usbipd-win 和 Windows USB connector 拓扑…')
+        self.hint = tk.StringVar(value='正在检查本机 USB 端口…')
         ttk.Label(self, textvariable=self.hint, wraplength=1150, foreground='#9a3412').pack(anchor='w', padx=24, pady=8)
         footer = ttk.Frame(self, padding=(22, 0, 22, 12))
         footer.pack(fill='x')
-        ttk.Label(footer, text='单条出站 Socket · 无需 Windows 入站端口', foreground='#475569').pack(side='left')
+        ttk.Label(footer, text='单条出站 Socket', foreground='#475569').pack(side='left')
         if demo:
             ttk.Button(footer, text='模拟拔出 / 插入', command=lambda: controller.submit('demo_plug')).pack(side='right')
             ttk.Button(footer, text='模拟换设备 / 速度', command=lambda: controller.submit('demo_swap')).pack(side='right', padx=8)
-        else:
+        elif not mac:
             admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
             ttk.Label(footer, text='管理员权限 ✓' if admin else '需要以管理员身份运行以共享设备', foreground='#475569').pack(side='right')
         self.snapshot = {'cfg': controller.cfg, 'rows': [], 'states': {}, 'servers': {}, 'error': ''}
@@ -169,7 +174,7 @@ class App(tk.Tk):
 
     def drag_motion(self, event):
         if self.drag:
-            self.configure(cursor='hand2')
+            self.configure(cursor='hand2' if not self.mac else 'arrow')
             self.hint.set('松开到服务器卡片上：把此物理插口分配给目标服务器。')
 
     def drag_end(self, event):
@@ -199,7 +204,8 @@ class App(tk.Tk):
             self.row_ports = {}
             for i, row in enumerate(snap['rows']):
                 iid = 'device_' + row['busid']
-                label = row.get('error') or ('插口 ' + row['port'][:8] + ' · USB2/USB3 已归并')
+                label = row.get('error') or (row['label'] if self.mac else
+                                             '插口 ' + row['port'][:8] + ' · USB2/USB3 已归并')
                 self.devices.insert('', 'end', iid=iid, values=(row['busid'], row['name'], label))
                 self.row_ports[iid] = row.get('port')
             if selection and self.devices.exists(selection[0]):
@@ -256,17 +262,22 @@ class App(tk.Tk):
         self.destroy()
 
 def main():
-    parser = argparse.ArgumentParser(description='USB Port Bridge Windows GUI')
+    parser = argparse.ArgumentParser(description='USB Port Bridge client')
     parser.add_argument('--demo', action='store_true', help='Use in-memory USB and network simulation')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--smoke-test', action='store_true', help='Run native GUI drag/drop smoke test (requires --demo)')
     args = parser.parse_args()
     if args.smoke_test and not args.demo:
         parser.error('--smoke-test requires --demo')
-    base = Path(os.environ.get('LOCALAPPDATA', str(Path.cwd()))) / 'USBPortBridge'
+    mac = sys.platform == 'darwin'
+    if not args.demo and os.name != 'nt' and not mac:
+        parser.error('实际 USB 转发需要 Windows 或 macOS')
+    base = (Path.home() / 'Library/Application Support/USB Port Bridge' if mac else
+            Path(os.environ.get('LOCALAPPDATA', str(Path.cwd()))) / 'USBPortBridge')
     path = args.config or base / ('demo.json' if args.demo else 'client.json')
     # Avoid two GUIs reusing revisions or operating on the same local bind journal.
     mutex = None
+    lock_file = None
     if os.name == 'nt':
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
@@ -276,18 +287,60 @@ def main():
         if not mutex or ctypes.get_last_error() == 183:
             messagebox.showerror('USB Port Bridge', '此配置已有一个客户端正在运行，请使用已打开的窗口。')
             return
-    if not args.demo:
+    elif mac:
+        import fcntl
+        path = path.resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_file = path.with_name(path.name + '.lock').open('a')
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock_file.close()
+            parser.error('此配置已有一个客户端正在运行')
+    backend = None
+    if args.demo:
+        controller = Controller(path, DemoAdapter, DemoTransport())
+    elif mac:
+        from .mac_usbip import MacBackend, MacUsbip
+        from .socket_transport import SocketTransport
+        try:
+            backend = MacBackend()
+            backend.start()
+            controller = Controller(path, lambda cfg, save: MacUsbip(backend),
+                                    SocketTransport(target=backend.connect), client_prefix='mac')
+        except (OSError, RuntimeError) as exc:
+            if backend:
+                backend.close()
+            dialog = tk.Tk()
+            dialog.withdraw()
+            messagebox.showerror('USB Port Bridge', str(exc), parent=dialog)
+            dialog.destroy()
+            parser.error(str(exc))
+    else:
         from .bootstrap import ensure_dependency
         if not ensure_dependency():
             return
         from .windows_usbip import WindowsUsbip
-    controller = Controller(path, DemoAdapter if args.demo else WindowsUsbip, DemoTransport() if args.demo else None)
+        controller = Controller(path, WindowsUsbip)
+    try:
+        run_gui(controller, args, path, mac)
+    finally:
+        controller.shutdown()
+        if backend:
+            backend.close()
+        if lock_file:
+            lock_file.close()
+        if mutex:
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel.CloseHandle(mutex)
+
+def run_gui(controller, args, path, mac):
     if args.demo and not controller.cfg['servers']:
         controller.submit('server', id='demo_linux', name='Linux · 实验室（模拟）', host='10.20.0.2',
                           port=8787)
         controller.submit('server', id='demo_linux2', name='Linux · 构建机（模拟）', host='10.20.0.3',
                           port=8787)
-    app = App(controller, args.demo)
+    app = App(controller, args.demo, mac)
     if args.smoke_test:
         # Exercise actual Tk bindings and hit-testing; no OS input injection or USB side effects.
         def smoke():
@@ -310,23 +363,25 @@ def main():
                 controller.submit('demo_swap'); app.render(controller.tick())
                 assert controller.states['demo-connector'] == '已挂接'
                 assert controller.adapter.force_calls == 2
-                app.render(controller.tick())
-                app.devices.selection_set(app.devices.get_children()[0])
-                app.force_button.invoke()
-                assert '已经强制绑定' in app.hint.get()
-                controller.tick()
-                assert controller.adapter.force_calls == 2
-                # Simulate a driver reset between refresh and the button action.
-                controller.adapter.forced_instances.clear()
-                app.snapshot['rows'][0]['raw']['IsForced'] = False
-                controller.rows[0]['raw']['IsForced'] = False
-                app.force_button.invoke()
-                controller.tick()
-                assert controller.adapter.force_calls == 2
-                app.render(controller.tick())
-                assert controller.adapter.force_calls == 3
-                assert controller.states['demo-connector'] == '已挂接'
-                atomic = {'result': 'PASS', 'checks': ['native-window', 'Tk drag/drop to server card', 'empty-port wait', 'automatic force on first mapping', 'automatic force on device/speed replacement', 'already forced button', 'detach then force then reattach']}
+                checks = ['native-window', 'Tk drag/drop to server card', 'empty-port wait', 'device replacement']
+                if not mac:
+                    app.render(controller.tick())
+                    app.devices.selection_set(app.devices.get_children()[0])
+                    app.force_button.invoke()
+                    assert '已经强制绑定' in app.hint.get()
+                    controller.tick()
+                    assert controller.adapter.force_calls == 2
+                    controller.adapter.forced_instances.clear()
+                    app.snapshot['rows'][0]['raw']['IsForced'] = False
+                    controller.rows[0]['raw']['IsForced'] = False
+                    app.force_button.invoke()
+                    controller.tick()
+                    assert controller.adapter.force_calls == 2
+                    app.render(controller.tick())
+                    assert controller.adapter.force_calls == 3
+                    assert controller.states['demo-connector'] == '已挂接'
+                    checks += ['force button', 'detach then force then reattach']
+                atomic = {'result': 'PASS', 'checks': checks}
                 from .common import atomic_json
                 atomic_json(path.with_name('gui-smoke-result.json'), atomic)
             except Exception as exc:
@@ -337,13 +392,10 @@ def main():
             app.close()
         app.after(300, smoke)
     else:
-        if not args.demo:
+        if not args.demo and not mac:
             controller.start_notifications()
         threading.Thread(target=controller.run, daemon=True).start()
     app.mainloop()
-    if mutex:
-        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        kernel.CloseHandle(mutex)
 
 if __name__ == '__main__':
     main()
