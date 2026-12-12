@@ -3,12 +3,19 @@ import unittest
 from pathlib import Path
 
 from bridge.client import Controller
-from bridge.mac_usbip import MacUsbip, inventory, port_path
+from bridge.mac_usbip import MacUsbip, helper_error, inventory, port_path
 from bridge.server import State
 from test_bridge import FakeUsbip
 
 
 class MacUsbipTests(unittest.TestCase):
+    def test_bind_error_survives_duplicate_swift_runtime_noise(self):
+        warning = ('objc[99321]: Class SwiftNativeNSObject is implemented in both '
+                   '/usr/lib/swift/libswiftCore.dylib and App/Frameworks/libswift_Concurrency.dylib')
+        real = 'Error: Device binding failed: 20-2.1 is owned by AppleUSBDriver'
+        self.assertEqual(helper_error(real, (warning + '\n') * 12, 'exit 1'), real)
+        self.assertEqual(helper_error('', warning, 'exit 1'), 'exit 1')
+
     def test_iokit_port_paths_match_usbipd(self):
         self.assertEqual(port_path(0x14213000), '20-2.1.3')
         self.assertEqual(port_path(0x00100000), '0-1')

@@ -17,9 +17,19 @@ git -C "$checkout" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
 git -C "$checkout" apply --check "$root/deploy/usbipd-mac-loopback.patch"
 git -C "$checkout" apply "$root/deploy/usbipd-mac-loopback.patch"
-swift build --package-path "$checkout" -c release --product usbipd
+MACOSX_DEPLOYMENT_TARGET=12.0 swift build --package-path "$checkout" -c release \
+    --product usbipd -Xlinker -headerpad_max_install_names
 bin=$(swift build --package-path "$checkout" -c release --show-bin-path)
 mkdir -p "$destination"
 install -m 0755 "$bin/usbipd" "$destination/usbipd-bridge-mac"
+helper="$destination/usbipd-bridge-mac"
+# On Monterey and newer, use the OS Swift concurrency runtime. An @rpath
+# reference makes PyInstaller collect the Xcode back-deployment copy.
+dependencies=$(otool -L "$helper")
+if printf '%s\n' "$dependencies" | grep -q '@rpath/libswift_Concurrency.dylib'; then
+    install_name_tool -change '@rpath/libswift_Concurrency.dylib' \
+        '/usr/lib/swift/libswift_Concurrency.dylib' "$helper"
+fi
+codesign --force --sign - "$helper"
 install -m 0644 "$checkout/LICENSE" "$destination/usbipd-mac-LICENSE.txt"
-"$destination/usbipd-bridge-mac" --version
+"$helper" --version

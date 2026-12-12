@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-需要 macOS、带 Tk 的 Python 3.11 和 Xcode（Swift 6.1 或更新）。在 Mac 的终端中执行：
+建议使用 macOS 12 Monterey 或更新版本。源码运行需要带 Tk 的 Python 3.11 和 Xcode（Swift 6.1 或更新）。在 Mac 的终端中执行：
 
 ```sh
 sh deploy/build-macos-backend.sh

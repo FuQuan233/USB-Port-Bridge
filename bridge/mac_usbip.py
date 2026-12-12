@@ -17,6 +17,15 @@ HELPER_PORT = 3241
 HELPER_NAME = 'usbipd-bridge-mac'
 
 
+def helper_error(stdout, stderr, fallback):
+    """Prefer the USB backend's message over unrelated dynamic-loader output."""
+    diagnostics = [line.strip() for line in (*stdout.splitlines(), *stderr.splitlines())
+                   if line.strip() and not line.startswith('objc[')]
+    errors = list(dict.fromkeys(line for line in diagnostics
+                                if line.startswith(('Cannot share ', 'Error:'))))
+    return '\n'.join(errors or diagnostics[-3:])[-1200:] or fallback
+
+
 def port_path(location):
     """Use the same IOKit locationID encoding as the pinned helper."""
     if type(location) is not int or not 0 <= location <= 0xFFFFFFFF:
@@ -59,12 +68,12 @@ def inventory(data):
 
 class MacBackend:
     """Run a dedicated helper with a private binding list for this GUI process."""
-    def __init__(self):
+    def __init__(self, executable=None):
         local = Path.home() / 'Library/Application Support/USB Port Bridge/bin' / HELPER_NAME
         root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
         bundled = root / 'vendor' / HELPER_NAME
-        executable = next((str(path) for path in (bundled, local)
-                           if path.is_file() and os.access(path, os.X_OK)), None)
+        executable = executable or next((str(path) for path in (bundled, local)
+                                         if path.is_file() and os.access(path, os.X_OK)), None)
         executable = executable or shutil.which(HELPER_NAME)
         if not executable:
             raise RuntimeError('没有找到 macOS USB 后端，请先运行 deploy/build-macos-backend.sh')
@@ -73,8 +82,9 @@ class MacBackend:
         self.process = None
 
     def environment(self):
-        return {**os.environ, 'USBIPD_BRIDGE_STATE_DIR': self.run_dir.name,
-                'USBIPD_LOG_LEVEL': 'error'}
+        # This separate executable uses system libraries, including Swift.
+        env = {key: value for key, value in os.environ.items() if not key.startswith('DYLD_')}
+        return {**env, 'USBIPD_BRIDGE_STATE_DIR': self.run_dir.name, 'USBIPD_LOG_LEVEL': 'error'}
 
     def start(self):
         # Keep the Unix socket name short enough for Darwin's sockaddr_un.
@@ -89,7 +99,7 @@ class MacBackend:
                 return
             time.sleep(0.05)
         log = (Path(self.run_dir.name) / 'backend.log').read_text(errors='replace')
-        raise RuntimeError('macOS USB 后端启动失败：' + log[-1200:].strip())
+        raise RuntimeError('macOS USB 后端启动失败：' + helper_error('', log, '未收到后端启动确认'))
 
     def connect(self):
         if self.process is None or self.process.poll() is not None:
@@ -106,8 +116,8 @@ class MacBackend:
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError('macOS USB 后端命令超时') from exc
         if result.returncode:
-            raise RuntimeError((result.stdout + '\n' + result.stderr)[-1200:].strip()
-                               or f'USB 后端退出码 {result.returncode}')
+            raise RuntimeError(helper_error(result.stdout, result.stderr,
+                                            f'USB 后端退出码 {result.returncode}'))
 
     def close(self):
         if self.process and self.process.poll() is None:

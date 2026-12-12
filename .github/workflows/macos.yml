@@ -48,8 +48,13 @@ jobs:
               result = json.loads((Path(tmp) / 'gui-smoke-result.json').read_text())
               assert result['result'] == 'PASS', result
 
-          backend = MacBackend()
+          helper = app.parent.parent / 'Frameworks/vendor/usbipd-bridge-mac'
+          assert helper.is_file(), helper
+          backend = MacBackend(executable=str(helper))
           try:
+              check = subprocess.run([str(helper), '--version'], capture_output=True,
+                                     text=True, check=True, timeout=10)
+              assert 'implemented in both' not in check.stderr, check.stderr
               backend.start()
               listeners = subprocess.check_output(
                   ['/usr/sbin/lsof', '-nP', '-a', '-p', str(backend.process.pid),
@@ -60,6 +65,14 @@ jobs:
                   sock.sendall(struct.pack('!HHI', 0x0111, 0x8005, 0))
                   assert struct.unpack('!HHII', read_exact(sock, 12)) == (0x0111, 0x0005, 0, 0)
               MacUsbip(backend).scan()
+              try:
+                  backend.change('bind', '255-15.15.15.15')
+              except RuntimeError as exc:
+                  assert 'No device found' in str(exc), exc
+              else:
+                  raise AssertionError('Expected a binding error for a nonexistent device')
+              log = (Path(backend.run_dir.name) / 'backend.log').read_text()
+              assert 'implemented in both' not in log, log
           finally:
               backend.close()
           PY
