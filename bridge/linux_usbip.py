@@ -1,5 +1,6 @@
 """Linux USB/IP command adapter. Requires exclusive management of our host/busid pairs."""
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from .common import command, address, busid
 
@@ -10,6 +11,7 @@ class Attached:
     busid: str
     status: int
     signature: str
+    enumerated: bool = field(default=True, compare=False)
 
 class LinuxUsbip:
     def __init__(self, executable='/usr/sbin/usbip', sysfs='/sys/devices/platform/vhci_hcd.0',
@@ -17,12 +19,21 @@ class LinuxUsbip:
         self.executable = executable
         self.sysfs, self.records, self.run = Path(sysfs), Path(records), run
 
+    def is_enumerated(self, controller, local_bus):
+        match = re.fullmatch(r'([1-9][0-9]*)-[1-9][0-9]*(?:\.[1-9][0-9]*)*', local_bus)
+        if not match:
+            return False
+        node = controller / f'usb{match[1]}' / local_bus
+        return (node / 'idVendor').is_file() and (node / 'idProduct').is_file()
+
     def snapshot(self):
-        files = sorted(self.sysfs.glob('status*'))
+        files = sorted(file for file in self.sysfs.glob('status*')
+                       if re.fullmatch(r'status(?:\.[1-9][0-9]*)?', file.name))
         if not files:
             raise RuntimeError('找不到 vhci_hcd 状态；请安装匹配内核的 usbip 并执行 modprobe vhci-hcd')
         result = []
         for file in files:
+            controller = self.sysfs.with_suffix(file.suffix) if file.suffix else self.sysfs
             for line in file.read_text().splitlines()[1:]:
                 p = line.split()
                 if len(p) < 6 or p[0] not in ('hs', 'ss'):
@@ -42,7 +53,8 @@ class LinuxUsbip:
                 if service != '3240':
                     continue
                 signature = ':'.join(p[4:])  # devid, socket, local busid identify port reuse.
-                result.append(Attached(port, address(host), busid(remote), status, signature))
+                enumerated = status == 6 and len(p) > 6 and self.is_enumerated(controller, p[6])
+                result.append(Attached(port, address(host), busid(remote), status, signature, enumerated))
         return result
 
     def attach(self, host, remote):
@@ -51,4 +63,9 @@ class LinuxUsbip:
     def detach(self, item):
         # Recheck the exact kernel attachment immediately before detaching.
         if item in self.snapshot():
-            self.run([self.executable, 'detach', '--port', str(item.port)])
+            # usbip detach requires udev to resolve every status-006 device before
+            # it can write this attribute. A failed enumeration has no udev device.
+            (self.sysfs / 'detach').write_text(f'{item.port}\n', encoding='ascii')
+            # The kernel detaches asynchronously. Keep the source record while the
+            # port is occupied so the next reconciliation can still verify ownership.
+            # usbip attach overwrites stale records when it reuses a free port.

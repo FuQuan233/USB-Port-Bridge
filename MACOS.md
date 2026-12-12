@@ -34,4 +34,4 @@ open 'dist/macos/USB Port Bridge.app'
 
 后端使用 IOKit。调试探针、DFU 和部分 USB 串口可尝试；如果系统或其他进程独占接口，应用会显示绑定失败。原有 Windows 强制绑定不适用于 Mac。键鼠、存储、音视频及 Android ADB 的兼容性以实际设备为准，ADB 设备能够枚举也不保证 `adb` 能完成会话。详见 [usbipd-mac 的硬件说明](https://github.com/beriberikix/usbipd-mac)。
 
-用户配置位于 `~/Library/Application Support/USB Port Bridge/client.json`。随附的后端由客户端启动和停止，每次启动从持久规则恢复共享列表。构建脚本使用固定的 [usbipd-mac 源码版本](https://github.com/beriberikix/usbipd-mac/tree/1c2ab4594653db5859d6773bdd010303a641e98e)，只调整监听地址和本地状态目录。
+用户配置位于 `~/Library/Application Support/USB Port Bridge/client.json`。随附的后端由客户端启动和停止，每次启动从持久规则恢复共享列表。构建脚本使用固定的 [usbipd-mac 源码版本](https://github.com/beriberikix/usbipd-mac/tree/1c2ab4594653db5859d6773bdd010303a641e98e)，并提供回环监听、独立状态目录以及传输阶段的 Hub 端口查找修正。

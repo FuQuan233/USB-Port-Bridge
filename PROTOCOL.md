@@ -26,7 +26,7 @@ Configuration has only server listen address, port, usbip command path and state
 
 ## Reconciliation
 
-Each desired device carries a rule ID, a current Windows Bus ID and an incarnation ID. Windows retains the current request during a brief re-enumeration and refreshes the incarnation on a device replacement, Bus ID change or prolonged absence. Device notifications trigger a scan. Linux waits for an owned attachment in VHCI status 005 to finish enumeration for up to 15 seconds. Only status 006 is reported as attached. A valid control error does not close the transport or existing USB streams.
+Each desired device carries a rule ID, the client's current Bus ID and an incarnation ID. Windows retains the current request during a brief re-enumeration and refreshes the incarnation on a device replacement, Bus ID change or prolonged absence. Device notifications trigger a scan. Linux reports an owned attachment as pending for up to 15 seconds while the kernel enumerates it. An attachment is reported as attached once VHCI reaches status 006 and the USB device appears in sysfs. If enumeration times out, the service detaches the pending device and retries with backoff. A valid control error does not close the transport or existing USB streams.
 
 ## Deployment boundary
 

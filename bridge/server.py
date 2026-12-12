@@ -62,6 +62,12 @@ class State:
                 desired[key] = {'client': client, **d}
         return desired
 
+    def retry_later(self, key, device, message):
+        previous = self.failures.get(key)
+        count = previous[2] + 1 if previous and previous[0] == device else 1
+        self.errors[device['rule']] = message
+        self.failures[key] = (device, self.clock() + min(30, 2 ** min(count, 5)), count, message)
+
     def reconcile(self):
         with self.lock:
             self.errors = {}
@@ -74,7 +80,8 @@ class State:
                 # Remove expired, changed-mode, removed and migrated attachments first.
                 for key, claim in list(self.data['claims'].items()):
                     matches = [a for a in attached if a.host + '|' + a.busid == key]
-                    pending = any(a.status == 5 for a in matches)
+                    pending = any(a.status in (5, 6) and not (a.status == 6 and a.enumerated)
+                                  for a in matches)
                     expired = False
                     if pending:
                         deadline = self.enumerating.setdefault(key, self.clock() + 15)
@@ -90,8 +97,7 @@ class State:
                         del self.data['claims'][key]
                         self.enumerating.pop(key, None)
                         if expired and desired.get(key) == claim:
-                            message = 'USB 枚举超过 15 秒，已解除并等待重试'
-                            self.failures[key] = (claim, self.clock() + 2, 1, message)
+                            self.retry_later(key, claim, 'Linux 未能在 15 秒内枚举 USB 设备，已解除并等待重试')
                         self.save()
                         if time.monotonic() >= budget:
                             return
@@ -116,12 +122,10 @@ class State:
                             if self.deadlines.get(d['client'], 0) <= self.clock():
                                 continue
                             self.adapter.attach(self.clients[d['client']]['windows_host'], d['busid'])
-                        self.failures.pop(key, None)
+                        if live and all(a.status == 6 and a.enumerated for a in live):
+                            self.failures.pop(key, None)
                     except Exception as exc:
-                        self.errors[d['rule']] = str(exc)
-                        previous = self.failures.get(key)
-                        count = previous[2] + 1 if previous and previous[0] == d else 1
-                        self.failures[key] = (d, self.clock() + min(30, 2 ** min(count, 5)), count, str(exc))
+                        self.retry_later(key, d, str(exc))
                 self.global_error = ''
             except Exception as exc:
                 self.global_error = str(exc)
@@ -134,7 +138,8 @@ class State:
         for a in live:
             d = claims.get(a.host + '|' + a.busid)
             if d and d['client'] == client:
-                actual.append({**d, 'port': a.port, 'status': 'attached' if a.status == 6 else 'pending'})
+                actual.append({**d, 'port': a.port,
+                               'status': 'attached' if a.status == 6 and a.enumerated else 'pending'})
         return {'revision': self.data['clients'].get(client, {}).get('revision', 0),
                 'actual': actual, 'errors': self.errors, 'error': self.global_error, 'lease_seconds': self.lease}
 

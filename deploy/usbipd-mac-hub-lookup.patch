@@ -1,0 +1,63 @@
+diff --git a/Sources/USBIPDCore/Protocol/USBSubmitProcessor.swift b/Sources/USBIPDCore/Protocol/USBSubmitProcessor.swift
+index 88c2d05..5fac03b 100644
+--- a/Sources/USBIPDCore/Protocol/USBSubmitProcessor.swift
++++ b/Sources/USBIPDCore/Protocol/USBSubmitProcessor.swift
+@@ -245,6 +245,8 @@ public class USBSubmitProcessor {
+ 
+             logger.error("SUBMIT request failed", context: [
+                 "seqnum": String(request.seqnum),
++                "devid": String(format: "0x%08x", request.devid),
++                "endpoint": String(request.ep),
+                 "error": error.localizedDescription
+             ])
+             
+@@ -660,15 +662,15 @@ public class USBSubmitProcessor {
+             throw USBRequestError.deviceNotAvailable
+         }
+ 
+-        // Match the devid against the devices actually attached. Deriving a busid from
+-        // it arithmetically — busID from the high bits, deviceID from the low ones —
+-        // could not express a hub port path, so a device at 32-2.2 resolved to 32-2,
+-        // the hub above it, and every transfer was aimed at the wrong device.
+-        let devices = try discovery.discoverDevices()
+-        guard let device = USBIPDeviceIdentity.device(forDevid: request.devid, among: devices) else {
++        let busID = String(request.devid >> 16)
++        let portPath = USBIPDeviceIdentity.portPath(forDevnum: request.devid & 0xFFFF)
++        // Look up the same Hub path that OP_REQ_IMPORT used to export the device.
++        guard let device = try discovery.getDevice(busID: busID, deviceID: portPath),
++              USBIPDeviceIdentity.devid(for: device) == request.devid else {
++            logger.error("Imported USB device was not found", context: ["busID": "\(busID)-\(portPath)"])
+             throw USBRequestError.deviceNotAvailable
+         }
+ 
+         return device
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/Tests/USBIPDCoreTests/Protocol/RequestLimitsTests.swift b/Tests/USBIPDCoreTests/Protocol/RequestLimitsTests.swift
+index 9ac7c48..8af89f5 100644
+--- a/Tests/USBIPDCoreTests/Protocol/RequestLimitsTests.swift
++++ b/Tests/USBIPDCoreTests/Protocol/RequestLimitsTests.swift
+@@ -140,7 +140,7 @@ final class EndpointTypeRoutingTests: XCTestCase {
+     }
+ }
+ 
+-/// Resolves any lookup to one device so submitted URBs have hardware to target.
++/// Model import's targeted lookup returning a device absent from the broad scan.
+ private final class SingleDeviceDiscovery: DeviceDiscovery {
+     private let device: USBDevice
+ 
+@@ -149,8 +149,10 @@ private final class SingleDeviceDiscovery: DeviceDiscovery {
+ 
+     init(device: USBDevice) { self.device = device }
+ 
+-    func discoverDevices() throws -> [USBDevice] { [device] }
+-    func getDevice(busID: String, deviceID: String) throws -> USBDevice? { device }
++    func discoverDevices() throws -> [USBDevice] { [] }
++    func getDevice(busID: String, deviceID: String) throws -> USBDevice? {
++        return (busID == device.busID && deviceID == device.deviceID) ? device : nil
++    }
+     func startNotifications() throws {}
+     func stopNotifications() {}
+ }

@@ -1,4 +1,5 @@
 from pathlib import Path
+from dataclasses import replace
 import tempfile
 import unittest
 from bridge.client import Controller, DemoAdapter
@@ -145,6 +146,25 @@ class ServerTests(Fixture):
         self.state.accept(CLIENT, {'revision': 2, 'devices': []})
         self.assertFalse(self.usb.live)
 
+    def test_vhci_used_without_enumeration_is_pending_then_detached(self):
+        self.state.accept(CLIENT, self.body())
+        self.usb.live[0] = replace(self.usb.live[0], enumerated=False)
+        self.assertEqual(self.state.accept(CLIENT, self.body(2))['actual'][0]['status'], 'pending')
+        self.now += 16
+        report = self.state.accept(CLIENT, self.body(3))
+        self.assertFalse(report['actual'])
+        self.assertIn('枚举', report['errors']['rule1'])
+        self.assertEqual([entry[0] for entry in self.usb.calls], ['attach', 'detach'])
+
+    def test_vhci_used_becomes_attached_when_device_enumerates(self):
+        self.state.accept(CLIENT, self.body())
+        live = self.usb.live[0]
+        self.usb.live[0] = replace(live, enumerated=False)
+        self.assertEqual(self.state.accept(CLIENT, self.body(2))['actual'][0]['status'], 'pending')
+        self.usb.live[0] = live
+        self.assertEqual(self.state.accept(CLIENT, self.body(3))['actual'][0]['status'], 'attached')
+        self.assertEqual([entry[0] for entry in self.usb.calls], ['attach'])
+
     def test_stuck_enumeration_has_bounded_timeout_and_retry_backoff(self):
         self.state.accept(CLIENT, self.body())
         a = self.usb.live[0]
@@ -201,7 +221,9 @@ class AdapterTests(Fixture):
         live = adapter.snapshot()
         self.assertEqual(len(live), 1)
         adapter.detach(live[0])
-        self.assertEqual(calls, [['/test/usbip', 'detach', '--port', '0']])
+        self.assertFalse(calls)
+        self.assertEqual((adapter.sysfs / 'detach').read_text(), '0\n')
+        self.assertTrue((adapter.records / 'port0').is_file())
     def test_detach_rechecks_port_reuse(self):
         adapter, sysfs, _, calls = self.adapter()
         live = adapter.snapshot()
@@ -209,6 +231,15 @@ class AdapterTests(Fixture):
         path.write_text(path.read_text().replace('123 2-1', '456 2-2'))
         adapter.detach(live[0])
         self.assertFalse(calls)
+        self.assertFalse((sysfs / 'detach').exists())
+    def test_snapshot_requires_published_usb_device(self):
+        adapter, sysfs, _, _ = self.adapter()
+        self.assertFalse(adapter.snapshot()[0].enumerated)
+        device = sysfs / 'usb2' / '2-1'
+        device.mkdir(parents=True)
+        for name in ('idVendor', 'idProduct'):
+            (device / name).write_text('1234')
+        self.assertTrue(adapter.snapshot()[0].enumerated)
     def test_no_sysfs_explains_missing_module(self):
         with self.assertRaisesRegex(RuntimeError, 'vhci_hcd'):
             LinuxUsbip(sysfs=self.root / 'missing').snapshot()

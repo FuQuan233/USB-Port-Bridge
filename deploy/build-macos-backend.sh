@@ -15,8 +15,13 @@ git -C "$checkout" init --quiet
 git -C "$checkout" fetch --quiet --depth 1 https://github.com/beriberikix/usbipd-mac.git "$revision"
 git -C "$checkout" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
-git -C "$checkout" apply --check "$root/deploy/usbipd-mac-loopback.patch"
-git -C "$checkout" apply "$root/deploy/usbipd-mac-loopback.patch"
+for patch in usbipd-mac-loopback.patch usbipd-mac-hub-lookup.patch; do
+    git -C "$checkout" apply "$root/deploy/$patch"
+done
+if [ "${CI:-}" = true ]; then
+    MACOSX_DEPLOYMENT_TARGET=12.0 swift test --package-path "$checkout" \
+        --filter EndpointTypeRoutingTests
+fi
 MACOSX_DEPLOYMENT_TARGET=12.0 swift build --package-path "$checkout" -c release \
     --product usbipd -Xlinker -headerpad_max_install_names
 bin=$(swift build --package-path "$checkout" -c release --show-bin-path)
